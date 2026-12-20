@@ -1,0 +1,94 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "title": "Configure owncast",
+    "$id": "http://nethserver.org/json-schema/task/input/owncast/configure-module",
+    "description": "Configure the Owncast module: web route, ingest reach, RTMPS, admin protection and secrets",
+    "examples": [
+        {
+            "web_host": "owncast.example.org",
+            "http2https": true,
+            "lets_encrypt": true,
+            "ingest_reach": "lan",
+            "wg_variant": "dedicated",
+            "rtmps_enabled": false,
+            "admin_access": "internal",
+            "admin_allowlist": ["172.17.0.0/24"],
+            "stream_key": "",
+            "admin_password": ""
+        }
+    ],
+    "type": "object",
+    "required": ["web_host", "ingest_reach", "admin_access"],
+    "properties": {
+        "web_host": {
+            "type": "string",
+            "title": "Public web host name",
+            "description": "FQDN under which the viewer page and admin are reverse-proxied by Traefik.",
+            "format": "hostname",
+            "minLength": 1,
+            "maxLength": 253
+        },
+        "http2https": {
+            "type": "boolean",
+            "title": "Redirect HTTP to HTTPS",
+            "default": true
+        },
+        "lets_encrypt": {
+            "type": "boolean",
+            "title": "Request a Let's Encrypt certificate",
+            "default": true
+        },
+        "ingest_reach": {
+            "type": "string",
+            "title": "RTMP ingest reach (switch A)",
+            "description": "Who may reach the RTMP ingest on 1935. Same firewall mechanism, different source scope.",
+            "enum": ["public", "lan", "wg"],
+            "default": "lan"
+        },
+        "wg_variant": {
+            "type": "string",
+            "title": "WireGuard variant (switch B, only when ingest_reach = wg)",
+            "description": "dedicated: an isolated WireGuard tunnel just for the ingest (recommended). cluster: reuse the internal cluster WireGuard (UNSAFE — exposes an internal key; expert override only).",
+            "enum": ["dedicated", "cluster"],
+            "default": "dedicated"
+        },
+        "rtmps_enabled": {
+            "type": "boolean",
+            "title": "RTMPS terminator (switch C, only when ingest_reach = public)",
+            "description": "Terminate RTMPS (TLS) in front of Owncast's plain RTMP, so the stream key and video are not sent in clear over the internet.",
+            "default": false
+        },
+        "admin_access": {
+            "type": "string",
+            "title": "Admin access (switch D)",
+            "description": "public: /admin reachable like the rest, protected only by Owncast's own login. internal: path-bound Traefik router with an ipAllowList over the whole admin surface. Independent of the ingest reach.",
+            "enum": ["public", "internal"],
+            "default": "internal"
+        },
+        "admin_allowlist": {
+            "type": "array",
+            "title": "Admin allowlist (CIDRs, used when admin_access = internal)",
+            "description": "Source networks allowed to reach the admin surface, e.g. the LAN and the management/client WireGuard subnet. Runtime value — not hard-coded.",
+            "items": {
+                "type": "string",
+                "pattern": "^([0-9]{1,3}\\.){3}[0-9]{1,3}(/[0-9]{1,2})?$|^([0-9a-fA-F:]+)(/[0-9]{1,3})?$"
+            },
+            "default": ["172.17.0.0/24"]
+        },
+        "stream_key": {
+            "type": "string",
+            "title": "Stream key",
+            "description": "RTMP stream key the broadcaster authenticates with. Empty: keep the stored key (rotated away from the Owncast default on first setup).",
+            "format": "password",
+            "maxLength": 192
+        },
+        "admin_password": {
+            "type": "string",
+            "title": "Admin password",
+            "description": "Owncast admin login password (8-192 chars). Empty: keep the stored password (rotated away from the Owncast default on first setup).",
+            "format": "password",
+            "minLength": 0,
+            "maxLength": 192
+        }
+    }
+}

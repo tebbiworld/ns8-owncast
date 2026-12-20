@@ -1,0 +1,38 @@
+#!/usr/bin/env python3
+
+#
+# Copyright (C) 2026 tebbi
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+
+# Carry the settings and secrets of the backed-up instance over to the new one.
+# The owncast container runs as container-root (uid 0 = the module user under
+# the rootless user namespace), the same identity restic restores the volume
+# as, so no ownership fix is needed.
+
+import json
+import sys
+
+import agent
+import modsecrets
+
+request = json.load(sys.stdin)
+if "environment" in request:
+    # restore-module: the environment of the backup comes with the request
+    env = request["environment"]
+else:
+    # clone-module (linked here as 20copyenv): the core imports only variables
+    # the new instance does not have yet; it leaves the source environment in
+    # state/environment.clone-module until its last step.
+    env = agent.read_envfile("environment.clone-module")
+
+keep = ["WEB_HOST", "TRAEFIK_HTTP2HTTPS", "INGEST_REACH", "WG_VARIANT",
+        "RTMPS_ENABLED", "ADMIN_ACCESS", "ADMIN_ALLOWLIST", "OWNCAST_PUBLISH_ARGS"]
+agent.mset_env({k: env[k] for k in keep if k in env})
+
+# Secrets come back with the restored state/passwords.env. Should a backup
+# carry them in the environment instead, move them to the file.
+legacy = {k: env[k] for k in ("ADMIN_PASSWORD", "STREAM_KEY") if env.get(k)}
+if legacy:
+    modsecrets.write(legacy)
+    print("restored legacy secrets from the backup environment into passwords.env", file=sys.stderr)

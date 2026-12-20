@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+
+#
+# Copyright (C) 2026 tebbi
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+
+# Publish Owncast through the node Traefik (TLS terminated there).
+#
+# Main route (always): instance <module_id>, web_host -> 127.0.0.1:WEB_PORT.
+# It serves the whole site: the viewer page /, the HLS segments /hls/*, the
+# public chat websocket /ws, the public API and /embed.
+#
+# Admin protection (switch D):
+#   internal: two extra higher-priority path routes, /admin and /api/admin,
+#             to the same upstream but carrying an ipAllowList. They cover the
+#             entire admin surface (the admin HTML and every admin API call);
+#             Owncast has no separate admin websocket. set_route's `path`
+#             compiles to Path(p) || PathPrefix(p + "/"), so each route also
+#             matches its subpaths. Two routes because `path` is one string.
+#   public:   no path routes — /admin is reachable like the rest and protected
+#             only by Owncast's own login. Any stale internal routes are removed.
+#
+# Markers (read by destroy-module): .traefik-main, .traefik-admin.
+
+import json
+import os
+import sys
+
+import agent
+import agent.tasks
+
+data = json.load(sys.stdin)
+env = os.environ
+module_id = env["MODULE_ID"]
+web_port = env.get("WEB_PORT", "8080")
+upstream = "http://127.0.0.1:" + web_port
+h2hs = bool(data.get("http2https", True))
+admin_access = data.get("admin_access", "internal")
+allowlist = [c.strip() for c in (data.get("admin_allowlist") or []) if c.strip()]
+
+admin_instances = [module_id + "-admin", module_id + "-apiadmin"]
+ADMIN_PATHS = ["/admin", "/api/admin"]
+
+
+def base_route(instance, host):
+    route = {
+        "instance": instance,
+        "url": upstream,
+        "host": host,
+        "http2https": h2hs,
+        "lets_encrypt_check": True,
+        "lets_encrypt_cleanup": True,
+    }
+    if "lets_encrypt" in data:
+        route["lets_encrypt"] = data["lets_encrypt"]
+    return route
+
+
+def delete_routes(instances):
+    traefik_id = agent.resolve_agent_id("traefik@node")
+    if traefik_id is None:
+        sys.exit(2)
+    for instance in instances:
+        response = agent.tasks.run(agent_id=traefik_id, action="delete-route",
+                                   data={"instance": instance})
+        agent.assert_exp(response["exit_code"] == 0)
+
+
+host = data["web_host"].strip().lower()
+
+# Main site route.
+agent.set_route(base_route(module_id, host))
+open(".traefik-main", "w").close()
+
+if admin_access == "internal":
+    # Path-bound admin routes with the allowlist, above the host route.
+    for instance, path in zip(admin_instances, ADMIN_PATHS):
+        route = base_route(instance, host)
+        route["path"] = path
+        route["priority"] = 10
+        route["ip_allowlist"] = allowlist
+        agent.set_route(route)
+    open(".traefik-admin", "w").close()
+else:
+    # Admin is public: drop any module-managed admin routes.
+    if os.path.exists(".traefik-admin"):
+        delete_routes(admin_instances)
+        os.remove(".traefik-admin")

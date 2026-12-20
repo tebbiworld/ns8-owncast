@@ -1,0 +1,82 @@
+#!/usr/bin/env python3
+
+#
+# Copyright (C) 2026 tebbi
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+
+# Persist the settings from the Settings page in state/environment (loaded by
+# owncast.service) and build OWNCAST_PUBLISH_ARGS, the podman --publish flags:
+#   - web/admin:  127.0.0.1:${WEB_PORT}:8080  (Traefik upstream, loopback only)
+#   - RTMP ingest: 1935:1935/tcp              (all interfaces; the node firewall
+#                   decides the reach — public or LAN — as the source scope)
+# The RTMP port (1935 > 1024) is published directly, so no privileged bind and
+# no DNAT forward-port is needed; max-per-node=1 keeps the fixed port unique.
+#
+# Secrets (admin password, stream key) go to state/passwords.env via modsecrets,
+# never to state/environment (which NS8 mirrors to Redis in clear). An empty
+# field keeps the stored secret. A changed admin password needs a container
+# restart (the unit passes --adminpassword on every start); a changed stream key
+# is applied through the admin API by 85set_streamkey without a restart.
+
+import json
+import os
+import sys
+
+import agent
+import modsecrets
+
+data = json.load(sys.stdin)
+env = os.environ
+
+web_host = (data["web_host"]).strip().lower()
+http2https = bool(data.get("http2https", True))
+reach = data.get("ingest_reach", "lan")
+admin_access = data.get("admin_access", "internal")
+allowlist = [c.strip() for c in (data.get("admin_allowlist") or []) if c.strip()]
+
+web_port = env.get("WEB_PORT", "8080")
+publish_args = f"--publish 127.0.0.1:{web_port}:8080 --publish 1935:1935/tcp"
+
+# container-relevant values as they are now, before we overwrite them
+before = (
+    env.get("OWNCAST_PUBLISH_ARGS", ""),
+    env.get("WEB_HOST", ""),
+)
+
+agent.mset_env({
+    "WEB_HOST": web_host,
+    "TRAEFIK_HTTP2HTTPS": "True" if http2https else "False",
+    "INGEST_REACH": reach,
+    "RTMPS_ENABLED": "True" if data.get("rtmps_enabled") else "False",
+    "ADMIN_ACCESS": admin_access,
+    "ADMIN_ALLOWLIST": ",".join(allowlist),
+    "OWNCAST_PUBLISH_ARGS": publish_args,
+    # kept so restore-module can re-create the route with the same setting
+    **({"TRAEFIK_LETS_ENCRYPT": "True" if data["lets_encrypt"] else "False"} if "lets_encrypt" in data else {}),
+})
+
+# Secret rotation: only overwrite when a non-empty value is supplied.
+new_secrets = {}
+admin_pw = (data.get("admin_password") or "").strip()
+if admin_pw:
+    new_secrets["ADMIN_PASSWORD"] = admin_pw
+stream_key = (data.get("stream_key") or "").strip()
+if stream_key:
+    new_secrets["STREAM_KEY"] = stream_key
+if new_secrets:
+    modsecrets.write(new_secrets)
+
+# Restart only when the container actually cares: the publish flags or web host
+# changed, the admin password was rotated, or it is not running yet.
+after = (publish_args, web_host)
+running = os.system("systemctl --user is-active --quiet owncast.service") == 0
+if before != after or admin_pw or not running:
+    open(".needs-restart", "w").close()
+elif os.path.exists(".needs-restart"):
+    os.remove(".needs-restart")
+
+# The stream key must be (re)applied through the admin API when it was just
+# rotated or when the instance is being configured for the first time.
+if stream_key or not running:
+    open(".needs-streamkey", "w").close()

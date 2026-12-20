@@ -1,0 +1,24 @@
+{
+  "name": "Owncast",
+  "description": {
+    "en": "Self-hosted live video streaming and chat (owncast/owncast) — RTMP ingest, web player and admin, with selectable ingest reach (public / LAN) and an optionally IP-restricted admin surface.",
+    "de": "Selbstgehostetes Live-Video-Streaming mit Chat (owncast/owncast) — RTMP-Ingest, Web-Player und Admin, mit wählbarer Ingest-Reichweite (öffentlich / LAN) und optional IP-beschränkter Admin-Oberfläche."
+  },
+  "categories": [
+    "multimedia"
+  ],
+  "authors": [
+    {
+      "name": "tebbi",
+      "email": "214554644+tebbiworld@users.noreply.github.com"
+    }
+  ],
+  "docs": {
+    "documentation_url": "https://owncast.online/docs/",
+    "bug_url": "https://github.com/tebbiworld/ns8-owncast/issues",
+    "code_url": "https://github.com/tebbiworld/ns8-owncast",
+    "relnotes_url": "https://github.com/tebbiworld/ns8-owncast/releases",
+    "terms_url": "https://owncast.online/"
+  },
+  "source": "ghcr.io/tebbiworld/owncast"
+}

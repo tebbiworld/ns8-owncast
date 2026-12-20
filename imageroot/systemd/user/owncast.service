@@ -1,0 +1,58 @@
+#
+# Copyright (C) 2026 tebbi
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+
+# Owncast live streaming server: one rootless container running the official
+# docker.io/owncast/owncast image (pinned by the module through
+# org.nethserver.images -> ${OWNCAST_IMAGE}). The container runs as its own
+# uid 0 (= the module user under the rootless user namespace) with WorkingDir
+# /app and all state under /app/data (the owncast-data volume).
+#
+# Networking (OWNCAST_PUBLISH_ARGS, set by configure-module):
+#   - web/admin 8080 published on 127.0.0.1:${WEB_PORT}; Traefik reverse-proxies
+#     it with TLS.
+#   - RTMP ingest 1935 published directly on the host (1935:1935/tcp). 1935 is
+#     > 1024, so rootless Podman binds it without privilege and no DNAT
+#     forward-port is needed. The ingest reach (public / LAN) is the source
+#     scope of the node firewall rule, not a change to this unit; the fixed
+#     port is why the module is max-per-node=1.
+#
+# Credentials: the admin password is owned by the module (state/passwords.env)
+# and passed on every start as the source of truth; changing it in Owncast's
+# own UI does not stick — change it on the module Settings page. The stream key
+# is set through the admin API after start (configure-module), not via
+# --streamkey (that flag is session-only and hides the Stream Keys admin tab).
+
+[Unit]
+Description=Owncast live streaming server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Environment=PODMAN_SYSTEMD_UNIT=%n
+EnvironmentFile=%S/state/environment
+EnvironmentFile=%S/state/passwords.env
+WorkingDirectory=%S/state
+Restart=always
+TimeoutStartSec=300
+TimeoutStopSec=90
+ExecStartPre=/bin/rm -f %t/owncast.pid %t/owncast.ctr-id
+ExecStart=/usr/bin/podman run \
+    --conmon-pidfile %t/owncast.pid \
+    --cidfile %t/owncast.ctr-id \
+    --cgroups=no-conmon \
+    --replace -d --name owncast \
+    --stop-timeout 60 \
+    $OWNCAST_PUBLISH_ARGS \
+    --volume owncast-data:/app/data:z \
+    ${OWNCAST_IMAGE} \
+    --adminpassword "${ADMIN_PASSWORD}"
+ExecStop=/usr/bin/podman stop --ignore --cidfile %t/owncast.ctr-id -t 60
+ExecStopPost=/usr/bin/podman rm --ignore -f --cidfile %t/owncast.ctr-id
+PIDFile=%t/owncast.pid
+Type=forking
+SyslogIdentifier=%u
+
+[Install]
+WantedBy=default.target

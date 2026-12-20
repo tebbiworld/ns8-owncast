@@ -1,0 +1,55 @@
+#!/usr/bin/env python3
+
+#
+# Copyright (C) 2026 tebbi
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+
+# Apply the stream key through Owncast's admin API (set only when it was rotated
+# or on first configure; 10configure_environment_vars drops .needs-streamkey).
+# The admin API comes up a moment after the container starts, so we poll
+# /api/admin/status with the admin password until it answers, then replace the
+# stream keys. Done over the loopback web port Traefik also proxies — no TLS,
+# no host name. Secrets are read from state/passwords.env, never logged.
+
+import os
+import sys
+import time
+
+import modsecrets
+import owncast_api
+
+exec_log = sys.stderr
+
+if not os.path.exists(".needs-streamkey"):
+    sys.exit(0)
+
+web_port = os.environ.get("WEB_PORT", "8080")
+base_url = f"http://127.0.0.1:{web_port}"
+admin_password = modsecrets.get("ADMIN_PASSWORD")
+stream_key = modsecrets.get("STREAM_KEY")
+
+if not admin_password or not stream_key:
+    print("admin password or stream key missing; skipping stream-key set", file=exec_log)
+    sys.exit(1)
+
+# Wait for the admin API (up to ~60s): a fresh container initialises its SQLite
+# database on first start before the HTTP server accepts admin calls.
+deadline = time.monotonic() + 60
+last_error = None
+while time.monotonic() < deadline:
+    try:
+        status, _ = owncast_api.get_status(base_url, admin_password, timeout=5)
+        if status // 100 == 2:
+            break
+    except owncast_api.OwncastApiError as exc:
+        last_error = exc
+    time.sleep(2)
+else:
+    print(f"admin API did not become ready in time: {last_error}", file=exec_log)
+    sys.exit(1)
+
+owncast_api.set_stream_keys(base_url, admin_password,
+                            [(stream_key, "ns8-managed")])
+print("stream key applied through the admin API", file=exec_log)
+os.remove(".needs-streamkey")

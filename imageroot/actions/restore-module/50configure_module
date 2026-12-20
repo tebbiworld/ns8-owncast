@@ -1,0 +1,46 @@
+#!/usr/bin/env python3
+
+#
+# Copyright (C) 2026 tebbi
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+
+# Re-run configure-module with the restored settings: it re-publishes the
+# Traefik route(s) and the firewall rules on the (possibly different) node and
+# starts Owncast on the restored owncast-data volume. The admin password and
+# stream key come back in state/passwords.env, so both fields stay empty here
+# (empty = keep the stored secret) and the restored stream key is re-applied
+# through the admin API by 85set_streamkey.
+
+import os
+import sys
+
+import agent
+import agent.tasks
+
+env = os.environ
+if not env.get("WEB_HOST"):
+    # Backed up before it was ever configured: nothing to re-apply, and
+    # configure-module requires a web host name.
+    print(agent.SD_NOTICE + "no web host in the restored settings: configure the module from the UI", file=sys.stderr)
+    sys.exit(0)
+
+allowlist = [c.strip() for c in env.get("ADMIN_ALLOWLIST", "").split(",") if c.strip()]
+data = {
+    "web_host": env.get("WEB_HOST", ""),
+    "http2https": env.get("TRAEFIK_HTTP2HTTPS", "True") == "True",
+    "lets_encrypt": env.get("TRAEFIK_LETS_ENCRYPT", "False") == "True",
+    "ingest_reach": env.get("INGEST_REACH", "lan"),
+    "admin_access": env.get("ADMIN_ACCESS", "internal"),
+    "admin_allowlist": allowlist,
+    "stream_key": "",
+    "admin_password": "",
+}
+if "TRAEFIK_LETS_ENCRYPT" not in env:
+    # A backup from a module version that did not record the setting: say so
+    # rather than silently asserting "off".
+    data.pop("lets_encrypt", None)
+    print(agent.SD_WARNING + "the backup does not tell whether Let's Encrypt was enabled: the route is restored without it", file=sys.stderr)
+
+response = agent.tasks.run(agent_id=env["AGENT_ID"], action="configure-module", data=data)
+agent.assert_exp(response["exit_code"] == 0, "The configure-module subtask failed!")

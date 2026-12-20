@@ -1,0 +1,21 @@
+#!/usr/bin/env python3
+
+#
+# Copyright (C) 2026 tebbi
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+
+# Restart the container only when a container-relevant setting changed (see
+# 10configure_environment_vars, which drops a .needs-restart marker) or when it
+# is not running. A pure route / allowlist change leaves the container alone.
+
+import os
+import subprocess
+
+subprocess.run(["systemctl", "--user", "enable", "owncast.service"], check=True)
+
+active = subprocess.run(["systemctl", "--user", "is-active", "--quiet", "owncast.service"]).returncode == 0
+if os.path.exists(".needs-restart") or not active:
+    subprocess.run(["systemctl", "--user", "restart", "owncast.service"], check=True)
+    if os.path.exists(".needs-restart"):
+        os.remove(".needs-restart")

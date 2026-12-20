@@ -1,0 +1,46 @@
+#!/usr/bin/env python3
+
+#
+# Copyright (C) 2026 tebbi
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+
+# Undo the node-level resources configure-module created, each guarded by its
+# marker (removing something that does not exist makes the node/traefik action
+# fail): the RTMP public service or LAN rich rules on the firewall, and the
+# Traefik routes (main site + the two internal-admin path routes).
+
+import json
+import os
+import sys
+
+import agent
+import agent.tasks
+
+json.load(sys.stdin)
+module_id = os.environ["MODULE_ID"]
+
+# Firewall: public service and/or LAN rich rules.
+if os.path.exists(".public-service"):
+    agent.remove_public_service(module_id)
+if os.path.exists(".rich-rules"):
+    with open(".rich-rules") as fp:
+        rules = [line.rstrip("\n") for line in fp if line.strip()]
+    if rules:
+        agent.remove_rich_rules(rules)
+
+# Traefik routes.
+to_delete = []
+if os.path.exists(".traefik-main"):
+    to_delete.append(module_id)
+if os.path.exists(".traefik-admin"):
+    to_delete += [module_id + "-admin", module_id + "-apiadmin"]
+
+if to_delete:
+    traefik_id = agent.resolve_agent_id("traefik@node")
+    if traefik_id is None:
+        sys.exit(2)
+    for instance in to_delete:
+        response = agent.tasks.run(agent_id=traefik_id, action="delete-route",
+                                   data={"instance": instance})
+        agent.assert_exp(response["exit_code"] == 0)
