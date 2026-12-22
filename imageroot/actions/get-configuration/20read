@@ -1,0 +1,44 @@
+#!/usr/bin/env python3
+
+#
+# Copyright (C) 2026 tebbi
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+
+# Return the stored settings plus live state (container running, the public web
+# URL). Secrets (admin password, stream key) are never returned.
+
+import json
+import os
+import subprocess
+import sys
+
+import agent
+
+env = os.environ
+web_host = env.get("WEB_HOST", "")
+
+running = False
+try:
+    st = subprocess.run(["podman", "inspect", "owncast", "--format", "{{.State.Status}}"],
+                        capture_output=True, text=True, timeout=10).stdout.strip()
+    running = st == "running"
+except Exception:
+    pass
+
+allowlist = [c.strip() for c in env.get("ADMIN_ALLOWLIST", "").split(",") if c.strip()]
+
+config = {
+    "web_host": web_host,
+    "web_url": ("https://" + web_host) if web_host else "",
+    "http2https": env.get("TRAEFIK_HTTP2HTTPS", "True") == "True",
+    "lets_encrypt": agent.get_route(env["MODULE_ID"]).get("lets_encrypt", False) if web_host else False,
+    "ingest_reach": env.get("INGEST_REACH", "lan"),
+    "wg_variant": env.get("WG_VARIANT", "dedicated"),
+    "rtmps_enabled": env.get("RTMPS_ENABLED", "False") == "True",
+    "admin_access": env.get("ADMIN_ACCESS", "internal"),
+    "admin_allowlist": allowlist,
+    "running": running,
+}
+
+json.dump(config, fp=sys.stdout)

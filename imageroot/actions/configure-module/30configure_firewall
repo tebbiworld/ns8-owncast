@@ -1,0 +1,74 @@
+#!/usr/bin/env python3
+
+#
+# Copyright (C) 2026 tebbi
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+
+# Open the RTMP ingest 1935/tcp on the node firewall according to the ingest
+# reach (switch A). Same port, different source scope:
+#   public: a node public service named after the instance — 1935 open to
+#           everyone (replace_ports keeps it in sync).
+#   lan:    firewalld rich rules that accept 1935/tcp only from the private
+#           (RFC 1918) address space, i.e. reachable from the local network but
+#           not from the public internet. "LAN" is defined as private space
+#           rather than a hard-coded site subnet.
+# (wg is rejected by 05validate_settings in this release.)
+#
+# The two mechanisms are mutually exclusive; switching reach removes the other
+# one. Markers for destroy-module / reconcile:
+#   .public-service  the public service exists
+#   .rich-rules      the rich-rule strings we added, one per line
+
+import json
+import os
+import sys
+
+import agent
+
+data = json.load(sys.stdin)
+module_id = os.environ["MODULE_ID"]
+reach = data.get("ingest_reach", "lan")
+
+PRIVATE_NETS = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]
+RICH_RULES_FILE = ".rich-rules"
+
+
+def lan_rules():
+    return [
+        f'rule family="ipv4" source address="{net}" port port="1935" protocol="tcp" accept'
+        for net in PRIVATE_NETS
+    ]
+
+
+def read_marker_lines(path):
+    if not os.path.exists(path):
+        return []
+    with open(path) as fp:
+        return [line.rstrip("\n") for line in fp if line.strip()]
+
+
+# --- public service -------------------------------------------------------
+want_public = reach == "public"
+has_public = os.path.exists(".public-service")
+if want_public:
+    agent.assert_exp(agent.add_public_service(module_id, ["1935/tcp"], replace_ports=True))
+    open(".public-service", "w").close()
+elif has_public:
+    agent.assert_exp(agent.remove_public_service(module_id))
+    os.remove(".public-service")
+
+# --- LAN rich rules -------------------------------------------------------
+desired_rules = lan_rules() if reach == "lan" else []
+current_rules = read_marker_lines(RICH_RULES_FILE)
+if current_rules != desired_rules:
+    if current_rules:
+        agent.assert_exp(agent.remove_rich_rules(current_rules))
+    if desired_rules:
+        agent.assert_exp(agent.add_rich_rules(desired_rules))
+        tmp = RICH_RULES_FILE + ".tmp"
+        with open(tmp, "w") as fp:
+            fp.write("\n".join(desired_rules) + "\n")
+        os.replace(tmp, RICH_RULES_FILE)
+    elif os.path.exists(RICH_RULES_FILE):
+        os.remove(RICH_RULES_FILE)

@@ -1,0 +1,20 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "title": "get-configuration output",
+    "$id": "http://nethserver.org/json-schema/task/output/owncast/get-configuration",
+    "description": "Stored Owncast settings plus live state",
+    "type": "object",
+    "required": ["web_host", "ingest_reach", "admin_access", "running"],
+    "properties": {
+        "web_host": { "type": "string" },
+        "web_url": { "type": "string" },
+        "http2https": { "type": "boolean" },
+        "lets_encrypt": { "type": "boolean" },
+        "ingest_reach": { "type": "string", "enum": ["public", "lan", "wg"] },
+        "wg_variant": { "type": "string", "enum": ["dedicated", "cluster"] },
+        "rtmps_enabled": { "type": "boolean" },
+        "admin_access": { "type": "string", "enum": ["public", "internal"] },
+        "admin_allowlist": { "type": "array", "items": { "type": "string" } },
+        "running": { "type": "boolean" }
+    }
+}
