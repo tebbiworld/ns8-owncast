@@ -18,6 +18,7 @@ and no host name are involved here.
 """
 
 import base64
+import http.client
 import json
 import urllib.error
 import urllib.request
@@ -53,6 +54,13 @@ def _request(base_url, path, admin_password, payload=None, method="GET", timeout
         ) from exc
     except urllib.error.URLError as exc:
         raise OwncastApiError(f"{method} {path} -> {exc.reason}") from exc
+    except (http.client.HTTPException, OSError) as exc:
+        # The admin HTTP port accepts connections a moment before Owncast is
+        # ready to answer; while it initialises it closes the socket without a
+        # response (RemoteDisconnected/BadStatusLine) or resets it. urllib does
+        # not wrap these in URLError, so catch them here and surface the module
+        # error type the pollers retry on, instead of crashing the action.
+        raise OwncastApiError(f"{method} {path} -> {exc}") from exc
 
 
 def set_stream_keys(base_url, admin_password, keys):
