@@ -97,7 +97,6 @@ jobs:
           git add -A
           git commit -m "$ver: ${summary}"
           git tag "$ver"
-          git push origin HEAD:main "$ver"
           echo "version=$ver" >> "$GITHUB_OUTPUT"
 
       - name: Build module image
@@ -117,6 +116,13 @@ jobs:
             buildah push "$src" "docker://$img:latest"
           done
 
+      - name: Push commit and tag
+        # Only now, after build+publish succeeded, advance main and publish the
+        # tag. A failed build/publish leaves no remote commit or tag behind, so
+        # main never points at a release whose image was never pushed.
+        if: steps.decide.outputs.go == 'true'
+        run: git push origin HEAD:main "${{ steps.bump.outputs.version }}"
+
       - name: GitHub release
         if: steps.decide.outputs.go == 'true'
         env:
@@ -128,7 +134,11 @@ jobs:
       - name: Ask the catalog to regenerate
         if: steps.decide.outputs.go == 'true'
         run: |
-          curl -s -o /dev/null -w "catalog dispatch -> %{http_code}\n" -X POST \
+          code=$(curl -s -o /dev/null -w "%{http_code}" -X POST \
             -H "Authorization: Bearer ${{ secrets.GHCR_TOKEN }}" -H "Accept: application/vnd.github+json" \
             https://api.github.com/repos/tebbiworld/ns8-repo/dispatches \
-            -d '{"event_type":"module-released","client_payload":{"module":"'"$MODULE"'","version":"${{ steps.bump.outputs.version }}"}}'
+            -d '{"event_type":"module-released","client_payload":{"module":"'"$MODULE"'","version":"${{ steps.bump.outputs.version }}"}}')
+          echo "catalog dispatch -> $code"
+          if [ "$code" != "204" ]; then
+            echo "::warning::catalog dispatch to ns8-repo returned HTTP $code (expected 204); the catalog may not regenerate until its daily run. Check the GHCR_TOKEN repo scope."
+          fi
